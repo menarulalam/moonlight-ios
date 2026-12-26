@@ -2,8 +2,11 @@
 
 This fork of Moonlight for iOS adds a Duo touch mode for a Windows host that
 uses the F13/F14 camera convention. The normal Touchpad and Touchscreen
-options remain available in Settings. The app has its own identity, so pair
-it separately with Sunshine. Leave the host admin page on localhost.
+options remain available in Settings. For provisioned builds, enable Tailscale on the enrolled phone, run Connect
+Duo on the PC once, and tap My PC. Only the public client certificate is
+transferred. The client verifies the pinned host over authenticated HTTPS
+before opening the app list. Other hosts use standard Moonlight pairing.
+Leave the host admin page on localhost.
 
 Open the inner display before starting a stream. The defaults are Fit,
 2560 × 1440, 60 fps, 30 Mbps. Fit keeps edge controls visible on a 16:9 host.

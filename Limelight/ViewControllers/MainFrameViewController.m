@@ -36,6 +36,11 @@
 #import <VideoToolbox/VideoToolbox.h>
 
 #include <Limelight.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+#include <errno.h>
 
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
@@ -62,10 +67,8 @@
 static NSMutableSet* hostList;
 
 - (void)startPairing:(NSString *)PIN {
-    NSDictionary *profile = [NSBundle.mainBundle objectForInfoDictionaryKey:@"DuoHome"];
-    BOOL home = [_selectedHost.serverId isEqualToString:profile[@"Identity"]];
-    _pairAlert = [UIAlertController alertControllerWithTitle:home ? @"Pair My PC" : @"Pairing"
-                                                     message:home ? [NSString stringWithFormat:@"%@\n\nOn your PC, open Pair Duo Touch Play from the desktop. Approve this request with the PIN above and name the device. Only approve a request you started.", PIN] : [NSString stringWithFormat:@"Enter the following PIN on the host machine: %@\n\nIf your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.", PIN]
+    _pairAlert = [UIAlertController alertControllerWithTitle:@"Pair another PC"
+                                                     message:[NSString stringWithFormat:@"Enter %@ on the other PC.", PIN]
                                               preferredStyle:UIAlertControllerStyleAlert];
     [_pairAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
         self->_pairAlert = nil;
@@ -397,7 +400,113 @@ static NSMutableSet* hostList;
     [[self activeViewController] presentViewController:alert animated:YES completion:nil];
 }
 
+// Only the phone's public X.509 certificate leaves the Keychain. Tailscale
+// authenticates the enrollment transport. Never trust a response on its own:
+// a pinned HTTPS request with client authentication must succeed afterwards.
+- (BOOL)sendEnrollment:(NSString *)tail {
+    NSData *cert = [CryptoManager pemToDer:[CryptoManager readCertFromFile]];
+    if (!cert.length || cert.length > 8192) return NO;
+    struct sockaddr_in dst = {0};
+    dst.sin_len = sizeof(dst);
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(48088);
+    if (inet_pton(AF_INET, tail.UTF8String, &dst.sin_addr) != 1 ||
+        (ntohl(dst.sin_addr.s_addr) & 0xffc00000U) != 0x64400000U) return NO;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return NO;
+    int on = 1;
+    struct timeval timeout = {6,0};
+    setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&on,sizeof(on));
+    setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
+    setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
+    BOOL ok = NO;
+    int flags = fcntl(fd,F_GETFL,0);
+    if (flags >= 0 && fcntl(fd,F_SETFL,flags|O_NONBLOCK) == 0) {
+        int result = connect(fd,(struct sockaddr *)&dst,sizeof(dst));
+        struct pollfd waitForSocket = {fd,POLLOUT,0};
+        if ((result == 0 || (errno == EINPROGRESS && poll(&waitForSocket,1,5000)>0))
+            && fcntl(fd,F_SETFL,flags)==0) {
+            NSMutableData *packet = [NSMutableData dataWithBytes:"DUO1" length:4];
+            uint32_t n = htonl((uint32_t)cert.length);
+            [packet appendBytes:&n length:sizeof(n)];
+            [packet appendData:cert];
+            NSUInteger sent = 0;
+            while (sent < packet.length) {
+                ssize_t wrote = send(fd,(const char *)packet.bytes+sent,packet.length-sent,0);
+                if (wrote <= 0) break;
+                sent += wrote;
+            }
+            char reply = 0;
+            ok = sent == packet.length && recv(fd,&reply,1,0)==1 && reply=='Y';
+        }
+    }
+    close(fd);
+    return ok;
+}
+
+- (void)connectHome:(TemporaryHost *)host profile:(NSDictionary *)profile {
+    [self showLoadingFrame:^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+            NSData *pin = [[NSData alloc] initWithBase64EncodedString:profile[@"Certificate"] options:0];
+            BOOL valid = [[CryptoManager computeSelfSignedServerIdFromDerCert:pin] isEqualToString:host.serverId];
+            BOOL enrolled = NO;
+            NSString *route = nil;
+            if (valid) {
+                [self->_discMan pauseDiscoveryForHost:host];
+                NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:90];
+                for (int round=0; round<41 && !route && deadline.timeIntervalSinceNow>0; round++) {
+                    if (round == 1) {
+                        enrolled = [self sendEnrollment:profile[@"Tail"]];
+                        if (!enrolled) break;
+                    }
+                    if (round) [NSThread sleepForTimeInterval:1.5];
+                    for (NSString *address in @[profile[@"LAN"],profile[@"Tail"]]) {
+                        HttpManager *m = [[HttpManager alloc] initWithAddress:address httpsPort:47984 serverCert:pin useTrueUid:YES];
+                        ServerInfoResponse *info = [ServerInfoResponse new];
+                        [m executeRequestSynchronously:[HttpRequest requestForResponse:info withUrlRequest:[m newServerInfoRequest:true]]];
+                        if (![info isStatusOk]) continue;
+                        TemporaryHost *probe = [TemporaryHost new];
+                        probe.activeAddress = address;
+                        [info populateHost:probe];
+                        if (probe.pairState != PairStatePaired) continue;
+                        route = address;
+                        @synchronized (host) {
+                            host.activeAddress = address;
+                            host.serverCert = m.serverCert;
+                            [info populateHost:host];
+                            host.state = StateOnline;
+                        }
+                        [[DataManager new] updateExistingHost:host];
+                        break;
+                    }
+                }
+                [self->_discMan resumeDiscoveryForHost:host];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self hideLoadingFrame:^{
+                    if (route) {
+                        [self hostClicked:host view:nil];
+                    } else {
+                        NSString *message = !valid ? @"The PC identity could not be verified." :
+                            enrolled ? @"Sunshine is still starting. Tap My PC again shortly." :
+                            @"Turn on Tailscale on this iPhone. On your PC, open Connect Duo once, then tap My PC again.";
+                        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"My PC" message:message preferredStyle:UIAlertControllerStyleAlert];
+                        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                        [[self activeViewController] presentViewController:alert animated:YES completion:nil];
+                    }
+                }];
+            });
+        });
+    }];
+}
+
 - (void) hostClicked:(TemporaryHost *)host view:(UIView *)view {
+    NSDictionary *profile = [NSBundle.mainBundle objectForInfoDictionaryKey:@"DuoHome"];
+    if (view && profile[@"Certificate"] && [host.serverId isEqualToString:profile[@"Identity"]] &&
+        (host.pairState != PairStatePaired || !host.serverCert || host.state != StateOnline)) {
+        [self connectHome:host profile:profile];
+        return;
+    }
     // Treat clicks on offline hosts to be long clicks
     // This shows the context menu with wake, delete, etc. rather
     // than just hanging for a while and failing as we would in this
@@ -490,7 +599,7 @@ static NSMutableSet* hostList;
                     [self alreadyPaired];
                 }
                 // Only pair when this was the result of explicit user action
-                else if (view != nil) {
+                else if (view != nil && ![host.serverId isEqualToString:profile[@"Identity"]]) {
                     Log(LOG_I, @"Trying to pair");
                     // Polling the server while pairing causes the server to screw up
                     [self->_discMan stopDiscoveryBlocking];
