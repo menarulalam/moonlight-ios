@@ -34,7 +34,7 @@ void runDuoTests(void) {
     AbsoluteTouchHandler *h = [[AbsoluteTouchHandler alloc] initWithView:v];
     DuoContact *a = [DuoContact new], *b = [DuoContact new];
     NSSet *one = [NSSet setWithObject:a], *two = [NSSet setWithObjects:a,b,nil];
-    UIEvent *event = (id)[NSObject new];
+    UIEvent *event = nil;
     a.point = CGPointMake(400,50);
     [h touchesBegan:one withEvent:event];
     NSCAssert(!downs,@"letterbox press");

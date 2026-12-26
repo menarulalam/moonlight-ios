@@ -63,7 +63,7 @@
 }
 
 - (void)duoDown:(NSSet *)touches {
-    if (suspended) return;
+    if (suspended || modifier) return;
     CGSize s = view.getVideoAreaSize;
     CGRect region = CGRectMake(CGRectGetMidX(view.bounds)-s.width/2,
                                CGRectGetMidY(view.bounds)-s.height/2,s.width,s.height);
@@ -122,7 +122,11 @@
 }
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
-    if (duo) { [self duoDown:touches]; return; }
+    if (duo) {
+        if (event.allTouches.count >= 3) { [self cancelDuoGesture]; return; }
+        [self duoDown:touches];
+        return;
+    }
     // Ignore touch down events with more than one finger
     if ([[event allTouches] count] > 1) {
         return;

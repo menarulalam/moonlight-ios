@@ -153,7 +153,12 @@
         
 #if !TARGET_OS_TV
         settings.absoluteTouchMode = YES;
+        // Preserve all host UI on the unfolded display. A 16:9 host stays
+        // 16:9 even when the two screens have different aspect ratios.
         settings.videoScalingMode = VIDEO_SCALING_FIT;
+        settings.width = @2560;
+        settings.height = @1440;
+        settings.bitrate = @30000;
 #endif
         return settings;
     } else {
