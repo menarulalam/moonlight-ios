@@ -52,6 +52,10 @@
 	<array>
 		<string>_nvstream._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Duo Touch Play displays video from your PC. Its media libraries reference camera APIs, but streaming does not use your camera. You can deny access.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Bluetooth supports wireless game controllers during remote play. You can use touchscreen controls without Bluetooth access.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Moonlight uses the local network to connect to your gaming PC for streaming.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
