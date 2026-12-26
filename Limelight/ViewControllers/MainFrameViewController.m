@@ -62,8 +62,10 @@
 static NSMutableSet* hostList;
 
 - (void)startPairing:(NSString *)PIN {
-    _pairAlert = [UIAlertController alertControllerWithTitle:@"Pairing"
-                                                     message:[NSString stringWithFormat:@"Enter the following PIN on the host machine: %@\n\nIf your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.", PIN]
+    NSDictionary *profile = [NSBundle.mainBundle objectForInfoDictionaryKey:@"DuoHome"];
+    BOOL home = [_selectedHost.serverId isEqualToString:profile[@"Identity"]];
+    _pairAlert = [UIAlertController alertControllerWithTitle:home ? @"Pair My PC" : @"Pairing"
+                                                     message:home ? [NSString stringWithFormat:@"%@\n\nOn your PC, open Pair Duo Touch Play from the desktop. Approve this request with the PIN above and name the device. Only approve a request you started.", PIN] : [NSString stringWithFormat:@"Enter the following PIN on the host machine: %@\n\nIf your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.", PIN]
                                               preferredStyle:UIAlertControllerStyleAlert];
     [_pairAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
         self->_pairAlert = nil;
@@ -1162,7 +1164,7 @@ static NSMutableSet* hostList;
     [self retrieveSavedHosts];
     _discMan = [[DiscoveryManager alloc] initWithHosts:[hostList allObjects] andCallback:self];
         
-    if ([hostList count] == 1) {
+    if ([hostList count] == 1 && ((TemporaryHost *)hostList.anyObject).pairState == PairStatePaired) {
         [self hostClicked:[hostList anyObject] view:nil];
     }
     else {
@@ -1316,11 +1318,41 @@ static NSMutableSet* hostList;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+// Only internal builds contain a home profile. The key fingerprint identifies
+// a host for discovery, never a client credential or a substitute for pairing.
+- (void)importHomePC:(DataManager *)dataMan {
+    NSDictionary *profile = [NSBundle.mainBundle objectForInfoDictionaryKey:@"DuoHome"];
+    NSString *identity = profile[@"Identity"];
+    if (identity.length != 69 || ![identity hasPrefix:@"spki-"] ||
+        ![profile[@"LAN"] length] || ![profile[@"Tail"] length]) return;
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    if ([[prefs stringForKey:@"DuoImportedHost"] isEqualToString:identity]) return;
+    TemporaryHost *home = nil;
+    for (TemporaryHost *saved in hostList) {
+        if ([saved.serverId isEqualToString:identity]) { home = saved; break; }
+    }
+    if (!home) {
+        home = [TemporaryHost new];
+        home.uuid = home.serverId = identity;
+        home.name = @"My PC";
+        home.pairState = PairStateUnpaired;
+        home.isNvidiaServerSoftware = NO;
+        [hostList addObject:home];
+    }
+    if (!home.localAddress.length) home.localAddress = profile[@"LAN"];
+    if (!home.address.length || [home.address isEqualToString:profile[@"LAN"]])
+        home.address = profile[@"Tail"];
+    [dataMan updateHost:home];
+    // Respect a later explicit deletion.
+    [prefs setObject:identity forKey:@"DuoImportedHost"];
+}
+
 - (void) retrieveSavedHosts {
     DataManager* dataMan = [[DataManager alloc] init];
     NSArray* hosts = [dataMan getHosts];
     @synchronized(hostList) {
         [hostList addObjectsFromArray:hosts];
+        [self importHomePC:dataMan];
         
         // Initialize the non-persistent host state
         for (TemporaryHost* host in hostList) {

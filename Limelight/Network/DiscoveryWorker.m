@@ -52,6 +52,18 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     NSMutableArray *array = [[NSMutableArray alloc] initWithCapacity:5];
 
     @synchronized (_host) {
+        NSDictionary *profile = [NSBundle.mainBundle objectForInfoDictionaryKey:@"DuoHome"];
+        if ([_host.serverId isEqualToString:profile[@"Identity"]]) {
+            // Never probe a public WAN address for the provisioned host.
+            // The normal worker still verifies the key on every candidate.
+            NSMutableOrderedSet *routes = [NSMutableOrderedSet orderedSet];
+            if (_host.activeAddress.length && ([_host.activeAddress isEqualToString:profile[@"Tail"]] ||
+                [_host.activeAddress isEqualToString:profile[@"LAN"]])) [routes addObject:_host.activeAddress];
+            [routes addObject:profile[@"LAN"]];
+            [routes addObject:profile[@"Tail"]];
+            if ([_host.localAddress hasPrefix:@"192.168."]) [routes addObject:_host.localAddress];
+            return routes.array;
+        }
         if (_host.activeAddress != nil) {
             [array addObject:_host.activeAddress];
         }

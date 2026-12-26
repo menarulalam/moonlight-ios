@@ -171,7 +171,14 @@ static const int LABEL_DY = 20;
 }
 
 - (void) updateContentsForHost:(TemporaryHost*)host {
-    _hostLabel.text = _host.name;
+    NSDictionary *profile = [NSBundle.mainBundle objectForInfoDictionaryKey:@"DuoHome"];
+    if ([host.serverId isEqualToString:profile[@"Identity"]]) {
+        _hostLabel.text = host.state == StateOffline ? @"My PC · Offline" :
+            host.state != StateOnline ? @"Finding My PC" :
+            host.pairState == PairStatePaired ? @"My PC" : @"Pair My PC";
+    } else {
+        _hostLabel.text = _host.name;
+    }
     [_hostLabel sizeToFit];
     
     if (host.state == StateOnline) {
