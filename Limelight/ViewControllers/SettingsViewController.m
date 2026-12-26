@@ -321,7 +321,7 @@ static const int bitrateTable[] = {
     }
     
     [self.videoScalingSelector setSelectedSegmentIndex:currentSettings.videoScalingMode];
-    [self.touchModeSelector setSelectedSegmentIndex:currentSettings.absoluteTouchMode ? 1 : 0];
+    [self.touchModeSelector setSelectedSegmentIndex:currentSettings.absoluteTouchMode ? ([[NSUserDefaults standardUserDefaults] boolForKey:@"classicTouch"] ? 1 : 2) : 0];
     [self.touchModeSelector addTarget:self action:@selector(touchModeChanged) forControlEvents:UIControlEventValueChanged];
     [self.statsOverlaySelector setSelectedSegmentIndex:currentSettings.statsOverlay ? 1 : 0];
     [self.optimizeSettingsSelector setSelectedSegmentIndex:currentSettings.optimizeGames ? 1 : 0];
@@ -613,7 +613,8 @@ static const int bitrateTable[] = {
     BOOL audioOnPC = [self.audioOnPCSelector selectedSegmentIndex] == 1;
     uint32_t preferredCodec = [self getChosenCodecPreference];
     BOOL useFramePacing = [self.framePacingSelector selectedSegmentIndex] == 1;
-    BOOL absoluteTouchMode = [self.touchModeSelector selectedSegmentIndex] == 1;
+    BOOL absoluteTouchMode = self.touchModeSelector.selectedSegmentIndex > 0;
+    [[NSUserDefaults standardUserDefaults] setBool:self.touchModeSelector.selectedSegmentIndex == 1 forKey:@"classicTouch"];
     BOOL statsOverlay = [self.statsOverlaySelector selectedSegmentIndex] == 1;
     BOOL enableHdr = [self.hdrSelector selectedSegmentIndex] == 1;
     uint32_t videoScalingMode = (uint32_t)[self.videoScalingSelector selectedSegmentIndex];

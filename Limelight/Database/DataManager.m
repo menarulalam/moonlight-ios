@@ -151,6 +151,10 @@
         NSEntityDescription* entity = [NSEntityDescription entityForName:@"Settings" inManagedObjectContext:_managedObjectContext];
         Settings* settings = [[Settings alloc] initWithEntity:entity insertIntoManagedObjectContext:_managedObjectContext];
         
+#if !TARGET_OS_TV
+        settings.absoluteTouchMode = YES;
+        settings.videoScalingMode = VIDEO_SCALING_FIT;
+#endif
         return settings;
     } else {
         // we should only ever have 1 settings object stored

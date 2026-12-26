@@ -14,6 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 -(id)initWithView:(StreamView*)view;
 
+- (void)cancelDuoGesture;
 @end
 
 NS_ASSUME_NONNULL_END

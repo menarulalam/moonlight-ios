@@ -40,6 +40,7 @@
     NSTimer* interactionTimer;
     BOOL hasUserInteracted;
 #if !TARGET_OS_TV
+    CGSize lastTouchBounds;
     NSInteger lastHingeStatus;
 #endif
     
@@ -237,6 +238,11 @@
     [CATransaction commit];
 
 #if !TARGET_OS_TV
+    if (!CGSizeEqualToSize(lastTouchBounds, self.bounds.size)) {
+        lastTouchBounds = self.bounds.size;
+        if ([touchHandler isKindOfClass:AbsoluteTouchHandler.class])
+            [(AbsoluteTouchHandler *)touchHandler cancelDuoGesture];
+    }
     [onScreenControls updateLayout];
 #endif
 }

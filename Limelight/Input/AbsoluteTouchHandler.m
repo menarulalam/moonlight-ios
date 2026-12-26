@@ -25,6 +25,11 @@
 @implementation AbsoluteTouchHandler {
     __weak StreamView* view;
     
+    BOOL duo, pressed, suspended;
+    NSMutableArray<UITouch *> *contacts;
+    CGPoint anchor, initialCenter;
+    CGFloat initialSpan;
+    short modifier;
     NSTimer* longPressTimer;
     UITouch* lastTouchDown;
     CGPoint lastTouchDownLocation;
@@ -35,7 +40,75 @@
 - (id)initWithView:(StreamView*)view {
     self = [self init];
     self->view = view;
+    duo = ![[NSUserDefaults standardUserDefaults] boolForKey:@"classicTouch"];
+    contacts = [NSMutableArray array];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(resign:)
+        name:UIApplicationWillResignActiveNotification object:nil];
     return self;
+}
+
+- (void)resign:(NSNotification *)notification { [self cancelDuoGesture]; }
+
+- (void)cancelDuoGesture {
+    if (pressed) LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+    if (modifier) LiSendKeyboardEvent(modifier, KEY_ACTION_UP, 0);
+    pressed = NO;
+    modifier = 0;
+    suspended = NO;
+    [contacts removeAllObjects];
+}
+
+- (void)duoDown:(NSSet *)touches {
+    if (suspended) return;
+    CGSize s = view.getVideoAreaSize;
+    CGRect region = CGRectMake(CGRectGetMidX(view.bounds)-s.width/2,
+                               CGRectGetMidY(view.bounds)-s.height/2,s.width,s.height);
+    for (UITouch *t in touches) {
+        if (t.type == UITouchTypeDirect && CGRectContainsPoint(region,[t locationInView:view]))
+            [contacts addObject:t];
+    }
+    if (contacts.count > 2) { [self cancelDuoGesture]; return; }
+    if (!contacts.count) return;
+    if (!pressed && contacts.count == 1) {
+        anchor = [contacts.firstObject locationInView:view];
+        [view updateCursorLocation:anchor isMouse:NO];
+        LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+        pressed = YES;
+    } else if (contacts.count == 2) {
+        CGPoint a = [contacts[0] locationInView:view], b = [contacts[1] locationInView:view];
+        initialCenter = CGPointMake((a.x+b.x)/2,(a.y+b.y)/2);
+        initialSpan = MAX(1,hypot(a.x-b.x,a.y-b.y));
+        if (!pressed) anchor = initialCenter;
+    }
+}
+
+- (void)duoMove {
+    if (suspended || !contacts.count) return;
+    CGPoint a = [contacts[0] locationInView:view];
+    if (contacts.count == 1) {
+        anchor = a;
+        [view updateCursorLocation:a isMouse:NO];
+        return;
+    }
+    CGPoint b = [contacts[1] locationInView:view];
+    CGFloat dx = (a.x+b.x)/2-initialCenter.x, dy = (a.y+b.y)/2-initialCenter.y;
+    CGFloat span = MAX(1,hypot(a.x-b.x,a.y-b.y));
+    if (!modifier) {
+        CGFloat pan = hypot(dx,dy), pinch = fabs(span-initialSpan);
+        if (MAX(pan,pinch) < 6) return;
+        // F13 and F14 are momentary camera overrides in the host plugin.
+        modifier = pinch > pan ? (short)0x807D : (short)0x807C;
+        LiSendKeyboardEvent(modifier, KEY_ACTION_DOWN, 0);
+        if (!pressed) {
+            [view updateCursorLocation:anchor isMouse:NO];
+            LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+            pressed = YES;
+        }
+    }
+    CGPoint p = modifier == (short)0x807D ?
+        CGPointMake(anchor.x,anchor.y - 0.5*view.getVideoAreaSize.height*log2(span/initialSpan)) :
+        CGPointMake(anchor.x+dx,anchor.y+dy);
+    [view updateCursorLocation:p isMouse:NO];
 }
 
 - (void)onLongPressStart:(NSTimer*)timer {
@@ -45,6 +118,7 @@
 }
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (duo) { [self duoDown:touches]; return; }
     // Ignore touch down events with more than one finger
     if ([[event allTouches] count] > 1) {
         return;
@@ -75,6 +149,7 @@
 }
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (duo) { [self duoMove]; return; }
     // Ignore touch move events with more than one finger
     if ([[event allTouches] count] > 1) {
         return;
@@ -94,6 +169,12 @@
 }
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (duo) { if (![touches intersectsSet:[NSSet setWithArray:contacts]]) return;
+        [contacts removeObjectsInArray:touches.allObjects];
+        NSArray *remaining = contacts.copy;
+        [self cancelDuoGesture];
+        [contacts addObjectsFromArray:remaining];
+        suspended = contacts.count > 0; return; }
     // Only fire this logic if all touches have ended
     if ([[event allTouches] count] == [touches count]) {
         // Cancel the long press timer
@@ -113,6 +194,7 @@
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (duo) { [self cancelDuoGesture]; return; }
     // Treat this as a normal touchesEnded event
     [self touchesEnded:touches withEvent:event];
 }
