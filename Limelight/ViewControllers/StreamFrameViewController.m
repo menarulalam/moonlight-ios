@@ -200,7 +200,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
 #endif
     
     // Only enable scroll and zoom in absolute touch mode
-    if (_settings.absoluteTouchMode) {
+    if (_settings.absoluteTouchMode && [[NSUserDefaults standardUserDefaults] boolForKey:@"classicTouch"]) {
         _scrollView = [[UIScrollView alloc] initWithFrame:self.view.frame];
 #if !TARGET_OS_TV
         // A top-edge tap should click the host without moving the zoomed viewport.
