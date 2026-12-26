@@ -177,6 +177,12 @@ static void liLogMessage(const char* format, ...)
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+#if DEBUG && TARGET_OS_SIMULATOR && !TARGET_OS_TV
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--duo-tests"]) {
+        extern void runDuoTests(void);
+        runDuoTests();
+    }
+#endif
     LiSetLoggingCallback(liLogMessage);
     [self migrateUniqueIdToKeychain];
     [self migrateClientKeyPairToKeychain];

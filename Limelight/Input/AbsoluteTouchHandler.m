@@ -22,6 +22,10 @@
 // How far the finger can move before it can override the double tap deadzone
 #define DOUBLE_TAP_DEAD_ZONE_DELTA 0.025f
 
+#if DEBUG && TARGET_OS_SIMULATOR && !TARGET_OS_TV
+#include "../../Tests/DuoTests.inc"
+#endif
+
 @implementation AbsoluteTouchHandler {
     __weak StreamView* view;
     
